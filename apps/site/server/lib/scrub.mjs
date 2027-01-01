@@ -1,5 +1,6 @@
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>"'`]+/gi;
 const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g;
+const WINDOWS_HOME_PATTERN = /([a-z]:[\\/]+users[\\/]+)(?:[^\\/:*?"<>|\r\n]+(?=[\\/"]|$)|[^\\/:*?"<>|\s]+)/gi;
 const HOME_PATTERN = /(\/(?:Users|home)\/)(?!\[user\])[^/\s"'`<>]+/g;
 
 const SECRET_PATTERNS = [
@@ -117,6 +118,7 @@ export function scrubText(text) {
   out = out.replace(COOKIE_PAIR_PATTERN, "$1$2[secret]");
   out = out.replace(AUTH_HEADER_PATTERN, (match, scheme, gap) => (match.endsWith("[secret]") ? match : `${scheme}${gap}[secret]`));
   out = out.replace(EMAIL_PATTERN, "[email]");
+  out = out.replace(WINDOWS_HOME_PATTERN, "$1[user]");
   out = out.replace(HOME_PATTERN, "$1[user]");
   return out;
 }

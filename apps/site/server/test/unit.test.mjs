@@ -133,6 +133,20 @@ test("reference ids use the unambiguous alphabet and skip taken ones", async () 
   await assert.rejects(newId(async () => true), /no free reference id/);
 });
 
+test("scrubText removes Windows home names and preserves the rest of the path", () => {
+  for (const [input, expected] of [
+    ["crash in C:\\Users\\jane\\AppData\\Local\\Ardia", "crash in C:\\Users\\[user]\\AppData\\Local\\Ardia"],
+    ["d:\\users\\Jane Doe\\Logs", "d:\\users\\[user]\\Logs"],
+    ["C:\\\\Users\\\\jane\\\\Logs", "C:\\\\Users\\\\[user]\\\\Logs"],
+    ["C:\\Users\\李 and E:\\Users\\bob", "C:\\Users\\[user] and E:\\Users\\[user]"],
+    ["file:///C:/Users/jane/Logs", "file:///C:/Users/[user]/Logs"],
+    ["C:\\Projects\\Users\\guide.md", "C:\\Projects\\Users\\guide.md"],
+  ]) {
+    assert.equal(scrubText(input), expected);
+    assert.equal(scrubText(expected), expected);
+  }
+});
+
 test("scrubText removes emails, secrets, URL queries and home paths", () => {
   const ghp = `ghp_${"a1B2".repeat(9)}`;
   const jwt = "eyJhbGciOiJIUzI1NiJ9.eyJzdWIiOiIxMjM0NTY3ODkwIn0.dozjgNryP4J3jVmNHl0w5N_XgL0n3I9PlFUP0THsR8U";
@@ -204,6 +218,11 @@ test("issueFor puts only public-safe fields in the issue", () => {
     attachments: [{ name: "recording.mp4", bytes: 1, type: "video/mp4" }], install_id: INSTALL,
   };
   const issue = issueFor(report, "https://dash.ardia.dev");
+  const path = "C:\\Users\\Jane Doe\\AppData";
+  const windows = issueFor({ ...report, title: path, description: path }, "https://d");
+  assert.equal(windows.title, "C:\\Users\\[user]\\AppData");
+  assert.ok(windows.body.includes("C:\\Users\\[user]\\AppData"));
+  assert.ok(!windows.body.includes("Jane Doe"));
   assert.deepEqual(issue.labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "bug" }, "https://d").labels, ["feedback", "bug"]);
   assert.deepEqual(issueFor({ ...report, kind: "idea" }, "https://d").labels, ["feedback", "enhancement"]);
