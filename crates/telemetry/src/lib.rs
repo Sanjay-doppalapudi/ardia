@@ -57,7 +57,15 @@ pub fn test_endpoint(isolated: bool, value: Option<&str>) -> Option<String> {
         return None;
     }
     let rest = value.strip_prefix("http://")?;
-    let host = rest.split(['/', ':']).next()?;
+    let authority = rest.split(['/', '?', '#']).next()?;
+    let host = if let Some((host, port)) = authority.split_once(':') {
+        if !port.bytes().all(|b| b.is_ascii_digit()) || port.parse::<u16>().is_err() {
+            return None;
+        }
+        host
+    } else {
+        authority
+    };
     matches!(host, "127.0.0.1" | "localhost").then(|| value.to_owned())
 }
 
@@ -444,6 +452,31 @@ mod tests {
         assert_eq!(props["bytes_posted"], 500);
         assert_eq!(props["failed_posts"], 1);
         assert_eq!(props["queue_bytes"], 77);
+    }
+
+    #[test]
+    fn test_endpoint_checks_the_whole_authority() {
+        for host in ["127.0.0.1", "localhost"] {
+            for suffix in [
+                ":pass@other.example",
+                ":80@other.example",
+                ":bad",
+                ":+80",
+                ":65536",
+                ":80:90",
+                ":",
+            ] {
+                let url = format!("http://{host}{suffix}/otel");
+                assert_eq!(test_endpoint(true, Some(&url)), None, "{url}");
+            }
+            for suffix in ["/x", ":9000/otel", ":65535/path@other.example?q=a:b"] {
+                let url = format!("http://{host}{suffix}");
+                assert_eq!(
+                    test_endpoint(true, Some(&url)).as_deref(),
+                    Some(url.as_str())
+                );
+            }
+        }
     }
 
     #[test]
