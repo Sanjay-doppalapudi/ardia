@@ -1,6 +1,6 @@
 const URL_PATTERN = /\b[a-z][a-z0-9+.-]{1,20}:\/\/[^\s<>"'`]+/gi;
 const EMAIL_PATTERN = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63}){0,8}\.[A-Za-z]{2,24}\b/g;
-const WINDOWS_HOME_PATTERN = /([a-z]:[\\/]+users[\\/]+)(?:[^\\/:*?"<>|\r\n]+(?=[\\/"]|$)|[^\\/:*?"<>|\s]+)/gi;
+const WINDOWS_HOME_PATTERN = /\b([a-z]:[\\/]+users[\\/]+)(?:[^\\/:*?"<>|\r\n]+(?=[\\/"\r\n]|$)|[^\\/:*?"<>|\s]+)/gi;
 const HOME_PATTERN = /(\/(?:Users|home)\/)(?!\[user\])[^/\s"'`<>]+/g;
 
 const SECRET_PATTERNS = [
