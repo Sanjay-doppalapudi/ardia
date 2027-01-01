@@ -85,7 +85,7 @@ const OPERATORS: [(&str, &str); 19] = [
     ("τ", "τ"),
 ];
 
-fn number_len(text: &str) -> usize {
+fn number_len(text: &str, allow_grouping: bool) -> usize {
     let bytes = text.as_bytes();
     let digits = |from: usize| {
         bytes
@@ -96,6 +96,9 @@ fn number_len(text: &str) -> usize {
     };
     let mut at = digits(0);
     if at > 0 {
+        while allow_grouping && bytes.get(at) == Some(&b',') && digits(at + 1) == 3 {
+            at += 4;
+        }
         if bytes.get(at) == Some(&b'.') {
             at += 1 + digits(at + 1);
         }
@@ -116,6 +119,7 @@ fn number_len(text: &str) -> usize {
 
 fn tokenize(source: &str) -> Option<Vec<Token>> {
     let mut tokens = Vec::new();
+    let mut argument_lists = Vec::new();
     let mut rest = source;
     while !rest.is_empty() {
         let trimmed = rest.trim_start();
@@ -123,19 +127,20 @@ fn tokenize(source: &str) -> Option<Vec<Token>> {
             rest = trimmed;
             continue;
         }
-        let n = number_len(rest);
+        let n = number_len(rest, argument_lists.last() != Some(&true));
         if n > 0 {
-            let text = rest.get(..n)?.replace(".e", ".0e").replace(".E", ".0E");
-            let text = if text.ends_with('.') {
-                format!("{text}0")
-            } else {
-                text
-            };
+            let text = rest.get(..n)?.replace(',', "");
             tokens.push(Token::Num(text.parse().ok()?));
             rest = rest.get(n..)?;
             continue;
         }
         if let Some((text, op)) = OPERATORS.iter().find(|(text, _)| rest.starts_with(text)) {
+            if *op == "(" {
+                argument_lists.push(matches!(tokens.last(), Some(Token::Id(id))
+                    if matches!(id.as_str(), "min" | "max" | "pow" | "log")));
+            } else if *op == ")" {
+                argument_lists.pop()?;
+            }
             match *op {
                 "π" | "τ" => tokens.push(Token::Id((*op).to_owned())),
                 op => tokens.push(Token::Op(op)),
@@ -324,41 +329,8 @@ fn factorial(n: f64) -> f64 {
     (2..=n as u32).fold(1.0, |acc, k| acc * f64::from(k))
 }
 
-fn without_thousands(expression: &str) -> String {
-    let chars: Vec<char> = expression.chars().collect();
-    let mut out = String::with_capacity(expression.len());
-    for (i, &c) in chars.iter().enumerate() {
-        let separator = c == ','
-            && i > 0
-            && chars.get(i - 1).is_some_and(char::is_ascii_digit)
-            && chars
-                .get(i + 1..i + 4)
-                .is_some_and(|d| d.iter().all(char::is_ascii_digit))
-            && !chars.get(i + 4).is_some_and(char::is_ascii_digit);
-        if !separator {
-            out.push(c);
-        }
-    }
-    out
-}
-
-fn calls_function(expression: &str) -> bool {
-    let lower = expression.to_ascii_lowercase();
-    lower.char_indices().any(|(i, c)| {
-        c.is_ascii_alphabetic()
-            && lower
-                .get(i + c.len_utf8()..)
-                .is_some_and(|rest| rest.trim_start().starts_with('('))
-    })
-}
-
 pub fn evaluate(expression: &str) -> Option<f64> {
-    let source = if calls_function(expression) {
-        expression.to_owned()
-    } else {
-        without_thousands(expression)
-    };
-    let tokens = tokenize(&source)?;
+    let tokens = tokenize(expression)?;
     if tokens.is_empty() {
         return None;
     }
@@ -762,6 +734,28 @@ mod tests {
         assert_eq!(shown("6 ÷ 3 × 2 − 1"), Some("3".into()));
         assert_eq!(shown("= 2 * 21 ="), Some("42".into()));
         assert_eq!(shown("2 * 21 =?"), Some("42".into()));
+    }
+
+    #[test]
+    fn thousands_separators_and_argument_commas_can_share_an_expression() {
+        for (text, expected) in [
+            ("1,000 + max(2, 3)", "1003"),
+            ("2 x (1,000 + max(2, 3))", "2006"),
+            ("sqrt(16) + 1,000", "1004"),
+            ("1,000 + max(2, 3) m to km", "1.003 km"),
+            ("1,000,000 - max(1,234, 56)", "999766"),
+            ("min(pow(2,003), 100) + 1,000.5", "1008.5"),
+            ("1,000 + MAX (1,000, 5)", "1005"),
+            ("max((1,000), 2,003)", "1000"),
+            ("min(sqrt(1,024) + 1,003)", "3"),
+            ("log(100,010) + 1,000", "1002"),
+            ("log10(1,000) + max(2, 3)", "6"),
+        ] {
+            assert_eq!(shown(text).as_deref(), Some(expected), "{text}");
+        }
+        for text in ["1,00 + max(2, 3)", "1.2,345 + sqrt(4)", "1e0,002 + sqrt(4)"] {
+            assert_eq!(shown(text), None, "{text}");
+        }
     }
 
     #[test]
