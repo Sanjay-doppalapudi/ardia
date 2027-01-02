@@ -188,6 +188,25 @@ fn one_server_holds_the_socket_lock_until_it_stops() {
 }
 
 #[test]
+fn repairing_an_unreadable_lock_keeps_the_current_holder() {
+    let dir = crate::test_folders::tempdir().expect("dir");
+    let socket = dir.path().join("ArdiaControl.sock");
+    let lock = lock_path(&socket);
+    let held = take_lock(&socket).expect("first owner");
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0)).expect("unreadable");
+    assert_eq!(
+        take_lock(&socket).expect_err("still held").kind(),
+        io::ErrorKind::AddrInUse
+    );
+    assert_eq!(
+        std::fs::metadata(&lock).expect("lock").mode() & 0o7777,
+        0o600
+    );
+    drop(held);
+    take_lock(&socket).expect("released");
+}
+
+#[test]
 fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let _scope = crate::control_scope::ControlScope::isolated();
     let dir = crate::test_folders::tempdir().expect("dir");
@@ -195,10 +214,7 @@ fn stale_unreadable_owned_lock_recovers_and_healthy_detects_missing_socket() {
     let socket = folder.join("ArdiaControl.sock");
     let lock = lock_path(&socket);
     std::fs::write(&lock, b"").expect("lock");
-    if ::platform::OsKind::current().is_mac() {
-        std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000))
-            .expect("unreadable");
-    }
+    std::fs::set_permissions(&lock, std::fs::Permissions::from_mode(0o000)).expect("unreadable");
     let store = Arc::new(crate::test_fixtures::fresh_store(
         state::ids::IdGen::with_launch("ipc-stale-lock"),
     ));
