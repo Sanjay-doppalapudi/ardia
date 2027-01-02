@@ -12,21 +12,27 @@ export const WORKFLOWS = {
   },
 };
 
-export const record = (kind, scope) => notice(WORKFLOWS[kind].title, WORKFLOWS[kind].groups(scope).map(({ key, covers }) => [key, fingerprint(covers)]), "none");
+// A pull_request run proves the merge commit. Its head can stay put while main changes.
+const proofScope = (mergeSha, covers) => fingerprint({ mergeSha, covers });
 
-export function remaining(kind, { runs, scope }) {
+export const record = (kind, scope, mergeSha) =>
+  notice(WORKFLOWS[kind].title, WORKFLOWS[kind].groups(scope).map(({ key, covers }) => [key, proofScope(mergeSha, covers)]), "none");
+
+export function remaining(kind, { runs, scope, mergeSha }) {
   return WORKFLOWS[kind].groups(scope).flatMap(({ key, covers, checks, entries }) => {
     const run = newest(runs, (name) => checks.includes(name));
-    return run && passed(run, checks) && run.scopes[key] === fingerprint(covers) ? [] : entries;
+    return run && passed(run, checks) && run.scopes[key] === proofScope(mergeSha, covers) ? [] : entries;
   });
 }
 
 function main(env, kind, mode) {
   const scope = { matrix: JSON.parse(env.MATRIX), only: env.ONLY ?? "" };
-  if (mode === "--record") return console.log(record(kind, scope));
+  const mergeSha = env.GITHUB_SHA;
+  if (!/^[0-9a-f]{40}$/.test(mergeSha)) return;
+  if (mode === "--record") return console.log(record(kind, scope, mergeSha));
   if (!scope.matrix.length) return;
-  const matrix = remaining(kind, { runs: lookUp(env, WORKFLOWS[kind]), scope });
-  console.log(`${scope.matrix.length - matrix.length} of ${scope.matrix.length} jobs already passed on ${env.HEAD_SHA}`);
+  const matrix = remaining(kind, { runs: lookUp(env, WORKFLOWS[kind]), scope, mergeSha });
+  console.log(`${scope.matrix.length - matrix.length} of ${scope.matrix.length} jobs already passed on ${mergeSha}`);
   if (matrix.length < scope.matrix.length) appendFileSync(env.GITHUB_OUTPUT, `matrix=${JSON.stringify(matrix)}\n`);
 }
 

@@ -20,6 +20,7 @@ const FILES = { kani: ["verify-formal.yml", "plan", "prove", "jobs"] };
 const docs = Object.fromEntries(Object.entries(FILES).map(([kind, [file]]) => [kind, YAML.parse(readFileSync(join(REPO, ".github/workflows", file), "utf8"))]));
 const NOW = Date.parse("2026-12-26T12:00:00Z");
 const SHA = "a".repeat(40);
+const MERGE = "b".repeat(40);
 
 const { suites } = readRegistry();
 const ALL = ciJobs(suites);
@@ -29,7 +30,7 @@ const WAITING = { matrix: [], only: "" };
 
 const checksOf = (kind, scope) => WORKFLOWS[kind].groups(scope).flatMap(({ checks }) => checks);
 const noted = (kind, scope) => {
-  const [, title, message] = record(kind, scope).match(/^::notice title=([^:]+)::(.+)$/);
+  const [, title, message] = record(kind, scope, MERGE).match(/^::notice title=([^:]+)::(.+)$/);
   return [{ title: "", message: "another notice" }, { title, message }];
 };
 function suite(kind, id, scope, conclusions = {}, { notes = noted(kind, scope), age = 60_000, event = "pull_request", workflow = WORKFLOWS[kind].workflow, file = { path: `.github/workflows/${FILES[kind][0]}` } } = {}) {
@@ -46,7 +47,7 @@ const repositoryOf = (nodes, { base = "main", pulls = [{ number: 7, headRefOid: 
   object: { associatedPullRequests: { totalCount: pulls.length, nodes: pulls }, checkSuites: { totalCount: nodes.length, nodes } },
 });
 const left = (kind, nodes, scope, options) =>
-  remaining(kind, { scope, runs: earlierRuns({ ...WORKFLOWS[kind], repository: repositoryOf(nodes, options), sha: SHA, number: 7, defaultBranch: "main", runId: 99, now: NOW }) });
+  remaining(kind, { scope, mergeSha: MERGE, runs: earlierRuns({ ...WORKFLOWS[kind], repository: repositoryOf(nodes, options), sha: SHA, number: 7, defaultBranch: "main", runId: 99, now: NOW }) });
 const evaluate = (expression, context) => new Function(...Object.keys(context), `return ${String(expression).replace(/^\$\{\{|\}\}$/g, "")}`)(...Object.values(context));
 
 test("land runs only the Kani jobs that didn't already pass before it", () => {
@@ -70,8 +71,8 @@ test("a job reruns when its suites changed or its recorded scope can't be read",
   for (const [kind, scope] of [["kani", KANI]]) {
     const note = noted(kind, scope)[1];
     for (const notes of [[], [note, note], [{ ...note, title: "Other" }], [{ ...note, message: "none" }]]) assert.deepEqual(left(kind, [suite(kind, 10, scope, {}, { notes })], scope), scope.matrix);
-    assert.ok(record(kind, scope).length < 4096, "the runner cuts longer notices");
-    assert.match(record(kind, WAITING), /::none$/, "an empty notice wouldn't be stored");
+    assert.ok(record(kind, scope, MERGE).length < 4096, "the runner cuts longer notices");
+    assert.match(record(kind, WAITING, MERGE), /::none$/, "an empty notice wouldn't be stored");
     for (const [why, nodes, options] of [
       ["over a day old", [suite(kind, 10, scope, {}, { age: MAX_AGE_MS + 1 })]],
       ["another event", [suite(kind, 10, scope, {}, { event: "push" })]],
@@ -164,14 +165,14 @@ test("the script asks GitHub once, records without asking, and runs everything w
   const dir = mkdtempSync(join(tmpdir(), "matrix-reuse-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, "gh"), '#!/bin/bash\necho "$1 $2" >>"$DIR/calls"\ncat "$DIR/answer"\nexit "$STATUS"\n', { mode: 0o755 });
-  const run = (kind, scope, body, { status = 0, mode = [] } = {}) => {
+  const run = (kind, scope, body, { status = 0, mode = [], mergeSha = MERGE } = {}) => {
     writeFileSync(join(dir, "answer"), body);
     for (const name of ["calls", "output"]) writeFileSync(join(dir, name), "");
     const result = spawnSync(process.execPath, [join(REPO, "scripts/ci/matrix-reuse.mjs"), kind, ...mode], {
       encoding: "utf8",
       env: {
         PATH: `${dir}:${process.env.PATH}`, DIR: dir, STATUS: String(status), GITHUB_REPOSITORY: "o/r", GITHUB_RUN_ID: "99", GITHUB_OUTPUT: join(dir, "output"),
-        PR: "7", HEAD_SHA: SHA, DEFAULT_BRANCH: "main", MATRIX: JSON.stringify(scope.matrix), ONLY: scope.only,
+        PR: "7", HEAD_SHA: SHA, GITHUB_SHA: mergeSha, DEFAULT_BRANCH: "main", MATRIX: JSON.stringify(scope.matrix), ONLY: scope.only,
       },
     });
     assert.equal(result.status, 0, result.stderr);
@@ -179,9 +180,13 @@ test("the script asks GitHub once, records without asking, and runs everything w
   };
   const answer = (kind, scope, options) => JSON.stringify({ data: { repository: repositoryOf([{ ...suite(kind, 10, scope, {}, options), createdAt: new Date().toISOString() }]) } });
   for (const [kind, scope] of [["kani", KANI]]) {
-    assert.deepEqual(run(kind, scope, "", { mode: ["--record"] }), { stdout: `${record(kind, scope)}\n`, calls: "", output: "" });
+    assert.deepEqual(run(kind, scope, "", { mode: ["--record"] }), { stdout: `${record(kind, scope, MERGE)}\n`, calls: "", output: "" });
     const found = run(kind, scope, answer(kind, scope));
     assert.deepEqual([found.calls, found.output], ["api graphql\n", "matrix=[]\n"]);
+    // Another PR lands on main. The head and proof plan stay the same, but the merge changes.
+    const changed = run(kind, scope, answer(kind, scope), { mergeSha: "c".repeat(40) });
+    assert.equal(changed.output, "", "rerun proofs against the new merge");
+    assert.equal(run(kind, scope, answer(kind, scope), { mergeSha: "" }).output, "", "unknown merge");
     assert.equal(run(kind, scope, answer(kind, WAITING)).output, "");
     assert.equal(run(kind, scope, answer(kind, scope, { file: { path: ".github/workflows/ci.yml" } })).output, "", "the script checks the workflow file too");
     for (const [body, status] of [["", 1], ["not json", 0], [JSON.stringify({ data: { repository: { pullRequest: null, object: null } } }), 0]]) {
